@@ -1,0 +1,22 @@
+const test=require('node:test'),assert=require('assert'),{spawn}=require('child_process'),fs=require('fs'),os=require('os'),path=require('path');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'se-')),B='http://127.0.0.1:3987';let p,cookie='';
+const start=()=>new Promise(ok=>{p=spawn(process.execPath,[path.join(__dirname,'../server/server.js')],{env:{...process.env,PORT:3987,HOST:'127.0.0.1',DADOS:dir,ADMIN_EMAIL:'t@t.com',ADMIN_SENHA:'senha-teste'}});p.stdout.once('data',ok)});
+const stop=()=>new Promise(ok=>{p.on('exit',ok);p.kill()});
+const req=async(u,body,method=body?'POST':'GET')=>{const r=await fetch(B+u,{method,headers:{cookie,'Content-Type':'application/json'},body:body&&JSON.stringify(body)});return[r.status,await r.json(),r]};
+const login=async()=>{cookie='';const[s,,r]=await req('/api/login',{email:'t@t.com',senha:'senha-teste'});assert.equal(s,200);cookie=r.headers.get('set-cookie').split(';')[0]};
+test('fluxo completo e persistência',async()=>{await start();try{
+ assert.equal((await req('/api/estado'))[0],401);
+ const[,pub]=await req('/api/publico');const f=n=>pub.sv.findIndex(s=>s.n==n),a=f('Corte Infantil 0 a 6 anos'),b=f('Corte Infantil 6 a 12 anos');
+ assert.deepEqual([pub.sv[a].p,pub.sv[b].p],[35,30]);
+ assert.deepEqual(pub.PL.map(x=>[x.n,x.q]),[['Corte',4],['Corte + Barba',4],['Barba',4]]);assert.equal(pub.PL[2].p,90);
+ const q={nome:'Ana Teste',tel:'81999990000',d:'2030-03-04',t:2,servicos:[a,b],pm:'Pix',po:'online'};
+ assert.equal((await req('/api/agendar',q))[0],200);assert.equal((await req('/api/agendar',q))[0],409);
+ assert.equal((await req('/api/agendar',{...q,t:8,tel:'1'}))[0],400);
+ await stop();await start();await login();
+ const[,e]=await req('/api/estado?d=2030-03-04');assert.equal(e.ap.length,1);assert.equal(e.cl[0].n,'Ana Teste');
+ e.PL[1].p=200;e.CFG.dias['2030-03-04']={closed:true};
+ assert.equal((await req('/api/estado',{...e,d:'2030-03-04'},'PUT'))[0],200);
+ assert.equal((await req('/api/estado',{...e,d:'2030-03-04'},'PUT'))[0],409);
+ assert.equal((await req('/api/agendar',{...q,t:10}))[0],409);
+ const[s,c]=await req('/api/cliente',{nome:'Ana',tel:q.tel,d:q.d});assert.equal(s,200);assert.equal(c.ap.length,1);
+}finally{await stop()}});
